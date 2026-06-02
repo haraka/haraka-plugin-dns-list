@@ -10,7 +10,7 @@ Looks up the IP address of the remote host in DNS lists. There are several types
 
 Block lists (aka: DNSBL) are designed to be used for blocking mail from any host listed in them. Block lists are the most common DNS list type and lists without a type specified are considered block lists. The default action for block lists is to reject the connection. This can be changed by setting `reject=false` in the zone's settings block.
 
-**Operational note:** DNSBLs can reject legitimate mail submission on ports 465 and 587, and they can also block valid inbound mail when an IP is shared, misclassified, or listed by policy. Some lists also require subscriptions or explicit approval before use. Enable a DNSBL only when you have read its listing policy and are comfortable enforcing it; use `reject=false` when you want visibility without hard rejection, or when a scoring plugin will make the delivery decision.
+**Operational note:** DNSBLs can reject legitimate mail submission on ports 465 and 587. They can block valid inbound mail when an IP is shared, misclassified, or listed by policy. Some DNS lists require subscriptions or explicit approval before use. Enable a DNSBL only after you have read its listing policy and are comfortable enforcing it. Use with `reject=false` for visibility without rejection, such as when a scoring plugin (like [karma][3]) will make the delivery decision.
 
 ### allow
 
