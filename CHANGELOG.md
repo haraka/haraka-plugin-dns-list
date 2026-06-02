@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(redis_host): support `[ipv6]:port` via net_utils.endpoint
 - test: refactored against test-fixtures 1.7.0
 
 ### [1.3.0] - 2026-05-24

@@ -331,11 +331,13 @@ exports.init_redis = function () {
   if (redis_client) return
 
   const redis = require('redis')
-  const host_port = this.cfg.stats.redis_host.split(':')
-  const host = host_port[0] || '127.0.0.1'
-  const port = parseInt(host_port[1], 10) || 6379
+  const ep = net_utils.endpoint(this.cfg.stats.redis_host || '127.0.0.1', 6379)
+  if (ep instanceof Error) {
+    this.logerror(`Invalid redis_host: ${ep.message}`)
+    return
+  }
 
-  redis_client = redis.createClient(port, host)
+  redis_client = redis.createClient(ep.port, ep.host)
   redis_client.connect().then(() => {
     redis_client.on('error', (err) => {
       this.logerror(`Redis error: ${err}`)
