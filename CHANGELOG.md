@@ -4,6 +4,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+### [2.0.1] - 2026-12-11
+
+- fix: legacy dnsbl.zones added indexes as zones
+- fix: onConnect calls next when a lookup throws
+- fix: allow listing keeps the 220 greeting
+- fix: config reload keeps checked zones active
+- fix: ignore empty entries in [main] zones
+- fix(stats): connect to redis_host on redis v4+
+- fix(stats): handle a missing redis client
+- fix(stats): a redis outage no longer crashes
+- doc(README): stats needs the redis package
+- doc(README): remove unimplemented overlap stats
+
 ### [2.0.0] - 2026-12-11
 
 - change: convert to ESM, require Node 24+
@@ -84,3 +97,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 [1.2.4]: https://github.com/haraka/haraka-plugin-dns-list/releases/tag/v1.2.4
 [1.3.0]: https://github.com/haraka/haraka-plugin-dns-list/releases/tag/v1.3.0
 [2.0.0]: https://github.com/haraka/haraka-plugin-dns-list/releases/tag/v2.0.0
+[2.0.1]: https://github.com/haraka/haraka-plugin-dns-list/releases/tag/v2.0.1

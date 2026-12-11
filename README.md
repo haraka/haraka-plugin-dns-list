@@ -59,7 +59,7 @@ An array or comma separated list of zones to query.
 
 #### [stats] enable=true
 
-This feature requires the [redis][1] plugin. When enabled, this will record several list statistics to redis:
+This feature requires the [redis][1] npm package (v4 or later), which Haraka installs. When enabled, this will record several list statistics to redis:
 
 - the total number of queries (TOTAL)
 - the average response time (AVG_RT)
@@ -67,7 +67,7 @@ This feature requires the [redis][1] plugin. When enabled, this will record seve
 
 to a redis hash where the key is `dns-list-stat:zone` and the hash field is the response type.
 
-It will also track the positive response overlap between the lists in another redis hash where the key is `dns-list-overlap:zone` and the hash field is the other list names. Example:
+Example:
 
 ```
 redis 127.0.0.1:6379> hgetall dns-list-stat:zen.spamhaus.org
@@ -79,14 +79,6 @@ redis 127.0.0.1:6379> hgetall dns-list-stat:zen.spamhaus.org
 6) "12"
 7) "AVG_RT"
 8) "45.5"
-
-redis 127.0.0.1:6379> hgetall dns-list-overlap:zen.spamhaus.org
-1) "b.barracudacentral.org"
-2) "1"
-3) "bl.spamcop.net"
-4) "1"
-5) "TOTAL"
-6) "1"
 ```
 
 #### [stats] redis_host
@@ -118,7 +110,7 @@ if DNSBL returns OK on the mail hook, it prevents any subsequent mail hooks in o
 [cov-url]: https://codecov.io/github/haraka/haraka-plugin-dns-list
 [qlty-img]: https://qlty.sh/gh/haraka/projects/haraka-plugin-dns-list/maintainability.svg
 [qlty-url]: https://qlty.sh/gh/haraka/projects/haraka-plugin-dns-list
-[1]: https://github.com/haraka/haraka-plugin-redis
+[1]: https://github.com/redis/node-redis
 [2]: https://hostkarma.junkemailfilter.com
 [3]: https://github.com/haraka/haraka-plugin-karma
 [4]: https://github.com/haraka/haraka-plugin-known-senders
