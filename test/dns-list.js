@@ -1,4 +1,5 @@
 import assert from 'node:assert'
+import { EventEmitter } from 'node:events'
 import { before, describe, it, beforeEach } from 'node:test'
 
 import {
@@ -147,7 +148,7 @@ describe('onConnect', () => {
     const { rc: code, msg } = await callConnect(plugin, connection, 'onConnect')
     if (code === OK) {
       assert.strictEqual(code, OK)
-      assert.strictEqual(msg, 'host [127.0.0.2] is listed on list.dnswl.org')
+      assert.strictEqual(msg, undefined)
     } else {
       assert.strictEqual(code, DENY)
       assert.strictEqual(msg, 'host [127.0.0.2] is listed on bl.spamcop.net')
@@ -303,5 +304,97 @@ describe('reject=false', () => {
     plugin.lookup = async () => ['127.0.0.2']
     const { rc: code } = await callConnect(plugin, connection, 'onConnect')
     assert.strictEqual(code, undefined)
+  })
+})
+
+describe('load_config', () => {
+  it('adds legacy dnsbl.zones and dnswl.zones by name', () => {
+    const legacy = makePlugin('index', {
+      register: false,
+      configDir: 'test/fixtures/legacy',
+    })
+    legacy.load_config()
+    assert.deepStrictEqual(
+      [...legacy.cfg.main.zones],
+      ['bl.example.com', 'old-bl.example.com', 'old-wl.example.com'],
+    )
+    assert.strictEqual(legacy.getListType('old-wl.example.com'), 'allow')
+  })
+
+  it('a reload keeps zones that passed checks active', () => {
+    plugin.zones.add('bl.spamcop.net')
+    plugin.load_config()
+    assert.ok(plugin.zones.has('bl.spamcop.net'))
+  })
+})
+
+describe('onConnect errors', () => {
+  it('calls next when a lookup throws', { timeout: 2000 }, async () => {
+    connection = makeConnection({ ip: '192.0.2.1' })
+    connection.remote.ip = ''
+    plugin.zones = new Set(['bl.example.com'])
+    const { rc: code } = await callConnect(plugin, connection, 'onConnect')
+    assert.strictEqual(code, undefined)
+    assertResult(connection, plugin, 'err', /invalid request/)
+  })
+
+  it('allow listing keeps the default banner', async () => {
+    connection = makeConnection({ ip: '192.0.2.1' })
+    plugin.cfg['allow.example.com'] = { type: 'allow' }
+    plugin.zones = new Set(['allow.example.com'])
+    plugin.lookup = async () => ['127.0.0.2']
+    const { rc: code, msg } = await callConnect(plugin, connection, 'onConnect')
+    assert.strictEqual(code, OK)
+    assert.strictEqual(msg, undefined)
+  })
+})
+
+describe('stats', () => {
+  const fakeRedis = () => {
+    const calls = { createClient: [], hIncrBy: [] }
+    const client = new EventEmitter()
+    client.connect = async () => {}
+    client.disconnect = async () => {}
+    client.quit = async () => {}
+    client.hIncrBy = async (...args) => calls.hIncrBy.push(args)
+    client.hGet = async () => null
+    client.hSet = async () => {}
+    return {
+      calls,
+      client,
+      createClient: (...args) => {
+        calls.createClient.push(args)
+        return client
+      },
+    }
+  }
+
+  beforeEach(() => {
+    plugin.cfg.stats.enable = true
+  })
+
+  it('ignores stats without a redis client', () => {
+    plugin.shutdown()
+    plugin.cfg.stats.redis_host = 'invalid:host:name'
+    plugin.init_redis(fakeRedis())
+    assert.doesNotThrow(() => plugin.stats_incr_zone(null, 'z', Date.now()))
+  })
+
+  it('connects to redis_host', () => {
+    const redis = fakeRedis()
+    plugin.cfg.stats.redis_host = '[::1]:6380'
+    plugin.init_redis(redis)
+    plugin.shutdown()
+    assert.deepStrictEqual(redis.calls.createClient, [
+      [{ socket: { host: '::1', port: 6380 } }],
+    ])
+  })
+
+  it('a redis error stops stats', () => {
+    const redis = fakeRedis()
+    plugin.init_redis(redis)
+    redis.client.emit('error', new Error('ECONNREFUSED'))
+    plugin.stats_incr_zone(null, 'z', Date.now())
+    assert.deepStrictEqual(redis.calls.hIncrBy, [])
   })
 })

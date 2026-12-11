@@ -62,17 +62,16 @@ export function load_config() {
     },
   )
 
-  if (Array.isArray(this.cfg.main.zones)) {
-    this.cfg.main.zones = new Set(this.cfg.main.zones)
-  } else {
-    this.cfg.main.zones = new Set(this.cfg.main.zones.split(/[\s,;]+/))
-  }
+  const zones = this.cfg.main.zones ?? ''
+  this.cfg.main.zones = new Set(
+    (Array.isArray(zones) ? zones : zones.split(/[\s,;]+/)).filter(Boolean),
+  )
 
   // Compatibility with old-plugin
-  for (const z in this.config.get('dnsbl.zones', 'list')) {
+  for (const z of this.config.get('dnsbl.zones', 'list')) {
     this.cfg.main.zones.add(z)
   }
-  for (const z in this.config.get('dnswl.zones', 'list')) {
+  for (const z of this.config.get('dnswl.zones', 'list')) {
     this.cfg.main.zones.add(z)
     if (this.cfg[z] === undefined) this.cfg[z] = {}
     this.cfg[z].type = 'allow'
@@ -81,7 +80,9 @@ export function load_config() {
   if (this.cfg.main.periodic_checks < 5) {
     this.zones = this.cfg.main.zones
   } else {
-    this.zones = new Set() // populated by check_zones()
+    // a config reload keeps zones that already passed check_zones()
+    const active = this.zones ?? new Set()
+    this.zones = new Set([...this.cfg.main.zones].filter((z) => active.has(z)))
   }
 
   // zones that responded with a rate-limit code (e.g. Spamhaus 127.255.255.x
@@ -187,6 +188,8 @@ export function onConnect(next, connection) {
     calledNext = true
     connection.results.add(this, { emit: true })
     if (code === undefined || zones === undefined) return next()
+    // with OK, Haraka sends msg as the 220 banner in place of the greeting
+    if (code === OK) return next(OK)
     next(
       code,
       `host [${connection.remote.ip}] is listed on ${zones.join(', ')}`,
@@ -198,15 +201,20 @@ export function onConnect(next, connection) {
     promises.push(this.eachActiveDnsList(connection, zone, nextOnce))
   }
 
-  Promise.all(promises).then(() => {
-    const failed = connection.results.get(this)?.fail || []
-    const rejectable = failed.filter((z) => this.getListReject(z))
-    if (rejectable.length) {
-      nextOnce(DENY, rejectable)
-      return
-    }
-    nextOnce()
-  })
+  Promise.all(promises)
+    .then(() => {
+      const failed = connection.results.get(this)?.fail || []
+      const rejectable = failed.filter((z) => this.getListReject(z))
+      if (rejectable.length) {
+        nextOnce(DENY, rejectable)
+        return
+      }
+      nextOnce()
+    })
+    .catch((err) => {
+      connection.results.add(this, { err })
+      nextOnce()
+    })
 }
 
 export function check_dnswl(next, connection) {
@@ -333,40 +341,57 @@ export function hasSpecialResults(zone, a) {
 }
 
 export function stats_incr_zone(err, zone, start) {
-  if (!this.cfg.stats.enable) return
+  if (!this.cfg.stats.enable || !redis_client) return
 
+  const client = redis_client
   const rkey = `dns-list-stat:${zone}`
   const elapsed = new Date().getTime() - start
-  redis_client.hIncrBy(rkey, 'TOTAL', 1)
+  const onError = (e) => this.logdebug(`stats ${rkey}: ${e}`)
+  client.hIncrBy(rkey, 'TOTAL', 1).catch(onError)
   const foo = err ? err.code : 'LISTED'
-  redis_client.hIncrBy(rkey, foo, 1)
-  redis_client.hGet(rkey, 'AVG_RT').then((rt) => {
-    const avg = parseInt(rt)
-      ? (parseInt(elapsed) + parseInt(rt)) / 2
-      : parseInt(elapsed)
-    redis_client.hSet(rkey, 'AVG_RT', avg)
-  })
+  client.hIncrBy(rkey, foo, 1).catch(onError)
+  client
+    .hGet(rkey, 'AVG_RT')
+    .then((rt) => {
+      const avg = parseInt(rt)
+        ? (parseInt(elapsed) + parseInt(rt)) / 2
+        : parseInt(elapsed)
+      return client.hSet(rkey, 'AVG_RT', avg)
+    })
+    .catch(onError)
 }
 
-export function init_redis() {
+/**
+ * @param {any} [redis] the redis module, loaded on demand when omitted
+ */
+export function init_redis(redis) {
   if (redis_client) return
 
-  const redis = require('redis')
+  try {
+    redis ??= require('redis')
+  } catch (err) {
+    this.logerror(`stats disabled: ${err.message}`)
+    this.cfg.stats.enable = false
+    return
+  }
+
   const ep = net_utils.endpoint(this.cfg.stats.redis_host || '127.0.0.1', 6379)
   if (ep instanceof Error) {
     this.logerror(`Invalid redis_host: ${ep.message}`)
     return
   }
 
-  redis_client = redis.createClient(ep.port, ep.host)
-  redis_client.connect().then(() => {
-    redis_client.on('error', (err) => {
-      this.logerror(`Redis error: ${err}`)
-      redis_client.quit()
-      redis_client = null // should force a reconnect
-      // not sure if that's the right thing but better than nothing...
-    })
+  const client = redis.createClient({
+    socket: { host: ep.host, port: ep.port },
   })
+  // without an error listener, a failed connect is an uncaught exception
+  client.on('error', (err) => {
+    this.logerror(`Redis error: ${err}`)
+    if (redis_client === client) redis_client = null
+    client.disconnect().catch(() => {})
+  })
+  redis_client = client
+  client.connect().catch(() => {})
 }
 
 /**
@@ -478,7 +503,9 @@ export async function check_zones(interval) {
 
 export function shutdown() {
   clearInterval(this._interval)
-  if (redis_client) redis_client.quit()
+  if (!redis_client) return
+  redis_client.quit().catch(() => {})
+  redis_client = null
 }
 
 /**
