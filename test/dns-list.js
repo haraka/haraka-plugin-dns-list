@@ -1,9 +1,12 @@
-// node.js built-in modules
-const assert = require('node:assert')
-const { before, describe, it, beforeEach } = require('node:test')
+import assert from 'node:assert'
+import { before, describe, it, beforeEach } from 'node:test'
 
-// npm modules
-const { callHook, makeConnection, makePlugin } = require('haraka-test-fixtures')
+import {
+  assertResult,
+  callConnect,
+  makeConnection,
+  makePlugin,
+} from '@haraka/test-fixtures'
 
 let plugin
 let connection
@@ -30,7 +33,6 @@ before(async () => {
 beforeEach(() => {
   plugin = makePlugin('index', { register: false })
   plugin.load_config()
-  // plugin.register()
 })
 
 // node:test's t.skip() marks the test as skipped but doesn't halt execution,
@@ -129,21 +131,20 @@ describe('check_zones', { timeout: 29000 }, () => {
 
 describe('onConnect', () => {
   beforeEach(() => {
-    connection = makeConnection()
+    connection = makeConnection({ ip: '127.0.0.1' })
   })
 
   it('onConnect 127.0.0.1', async () => {
-    connection.set('remote.ip', '127.0.0.1')
     plugin.zones = new Set(['bl.spamcop.net', 'list.dnswl.org'])
-    const { rc: code, msg } = await callHook(plugin, 'onConnect', connection)
+    const { rc: code, msg } = await callConnect(plugin, connection, 'onConnect')
     assert.strictEqual(code, undefined)
     assert.strictEqual(msg, undefined)
   })
 
   it('onConnect 127.0.0.2', async () => {
-    connection.set('remote.ip', '127.0.0.2')
+    connection = makeConnection({ ip: '127.0.0.2' })
     plugin.zones = new Set(['bl.spamcop.net', 'list.dnswl.org'])
-    const { rc: code, msg } = await callHook(plugin, 'onConnect', connection)
+    const { rc: code, msg } = await callConnect(plugin, connection, 'onConnect')
     if (code === OK) {
       assert.strictEqual(code, OK)
       assert.strictEqual(msg, 'host [127.0.0.2] is listed on list.dnswl.org')
@@ -155,31 +156,26 @@ describe('onConnect', () => {
 
   it('Spamcop + CBL', async (t) => {
     if (skipUnlessSpamhaus(t)) return
-    connection.set('remote.ip', '127.0.0.2')
+    connection = makeConnection({ ip: '127.0.0.2' })
     plugin.zones = new Set(['bl.spamcop.net', 'xbl.spamhaus.org'])
-    const { rc: code, msg } = await callHook(plugin, 'onConnect', connection)
+    const { rc: code, msg } = await callConnect(plugin, connection, 'onConnect')
     assert.strictEqual(code, DENY)
     assert.ok(/is listed on/.test(msg))
   })
 
   it('Spamcop + CBL + negative result', async () => {
-    connection.set('remote.ip', '127.0.0.1')
     plugin.zones = new Set(['bl.spamcop.net', 'xbl.spamhaus.org'])
-    const { rc: code, msg } = await callHook(plugin, 'onConnect', connection)
+    const { rc: code, msg } = await callConnect(plugin, connection, 'onConnect')
     assert.strictEqual(code, undefined)
     assert.strictEqual(msg, undefined)
   })
 
   it('IPv6 addresses supported', async () => {
-    connection.set('remote.ip', '::1')
+    connection = makeConnection({ ip: '::1' })
     plugin.zones = new Set(['bl.spamcop.net', 'xbl.spamhaus.org'])
-    await new Promise((resolve) => {
-      plugin.onConnect((code, msg) => {
-        assert.strictEqual(code, undefined)
-        assert.strictEqual(msg, undefined)
-        resolve()
-      }, connection)
-    })
+    const { rc: code, msg } = await callConnect(plugin, connection, 'onConnect')
+    assert.strictEqual(code, undefined)
+    assert.strictEqual(msg, undefined)
   })
 
   it('rate-limited Spamhaus zone records skip:rate_limited', async (t) => {
@@ -187,14 +183,11 @@ describe('onConnect', () => {
       t.skip('only runs when Spamhaus returns a rate-limit code')
       return
     }
-    connection.set('remote.ip', '127.0.0.2')
+    connection = makeConnection({ ip: '127.0.0.2' })
     plugin.zones = new Set(['xbl.spamhaus.org'])
-    const { rc: code } = await callHook(plugin, 'onConnect', connection)
+    const { rc: code } = await callConnect(plugin, connection, 'onConnect')
     assert.strictEqual(code, undefined)
-    assert.ok(
-      connection.results.get(plugin).skip.some((s) => /^rate_limited:/.test(s)),
-      'expected skip:rate_limited: result',
-    )
+    assertResult(connection, plugin, 'skip', /^rate_limited:/)
   })
 })
 
@@ -202,20 +195,19 @@ describe('first', () => {
   beforeEach(() => {
     plugin.cfg.main.search = 'first'
     plugin.zones = new Set(['xbl.spamhaus.org', 'bl.spamcop.net'])
-    connection = makeConnection()
+    connection = makeConnection({ ip: '127.0.0.1' })
   })
 
   it('positive result', async (t) => {
     if (skipUnlessSpamhaus(t)) return
-    connection.set('remote.ip', '127.0.0.2')
-    const { rc: code, msg } = await callHook(plugin, 'onConnect', connection)
+    connection = makeConnection({ ip: '127.0.0.2' })
+    const { rc: code, msg } = await callConnect(plugin, connection, 'onConnect')
     assert.strictEqual(code, DENY)
     assert.ok(/is listed on/.test(msg))
   })
 
   it('negative result', async () => {
-    connection.set('remote.ip', '127.0.0.1')
-    const { rc: code, msg } = await callHook(plugin, 'onConnect', connection)
+    const { rc: code, msg } = await callConnect(plugin, connection, 'onConnect')
     assert.strictEqual(code, undefined)
     assert.strictEqual(msg, undefined)
   })
@@ -269,19 +261,16 @@ describe('ipQuery', () => {
 
 describe('should_skip', () => {
   it('records err when zones set is empty', () => {
-    connection = makeConnection()
+    connection = makeConnection({ ip: '127.0.0.1' })
     plugin.zones = new Set()
     assert.strictEqual(plugin.should_skip(connection), true)
-    assert.ok(
-      connection.results.get(plugin).err.some((e) => /no zones/.test(e)),
-    )
+    assertResult(connection, plugin, 'err', /no zones/)
   })
 })
 
 describe('eachActiveDnsList ipv6 policy', () => {
   it('skips IPv6 client on a zone with ipv6=false', async () => {
-    connection = makeConnection()
-    connection.set('remote.ip', '2001:db8::1')
+    connection = makeConnection({ ip: '2001:db8::1' })
     plugin.cfg['fake.zone'] = { ipv6: false }
     let dnsCalled = false
     plugin.lookup = async () => {
@@ -289,36 +278,30 @@ describe('eachActiveDnsList ipv6 policy', () => {
     }
     await plugin.eachActiveDnsList(connection, 'fake.zone', () => {})
     assert.strictEqual(dnsCalled, false)
-    assert.ok(
-      connection.results.get(plugin).skip.some((s) => /ipv6 disabled/.test(s)),
-    )
+    assertResult(connection, plugin, 'skip', /ipv6 disabled/)
   })
 })
 
 describe('reject=false', () => {
   it('records fail but does not DENY in search=all', async () => {
-    connection = makeConnection()
-    connection.set('remote.ip', '127.0.0.2')
+    connection = makeConnection({ ip: '127.0.0.2' })
     plugin.cfg.main.search = 'all'
     plugin.cfg['informational.zone'] = { type: 'block', reject: false }
     plugin.zones = new Set(['informational.zone'])
     plugin.lookup = async () => ['127.0.0.2']
-    const { rc: code, msg } = await callHook(plugin, 'onConnect', connection)
+    const { rc: code, msg } = await callConnect(plugin, connection, 'onConnect')
     assert.strictEqual(code, undefined)
     assert.strictEqual(msg, undefined)
-    assert.ok(
-      connection.results.get(plugin).fail.includes('informational.zone'),
-    )
+    assertResult(connection, plugin, 'fail', /^informational\.zone$/)
   })
 
   it('does not DENY in search=first either', async () => {
-    connection = makeConnection()
-    connection.set('remote.ip', '127.0.0.2')
+    connection = makeConnection({ ip: '127.0.0.2' })
     plugin.cfg.main.search = 'first'
     plugin.cfg['informational.zone'] = { type: 'block', reject: false }
     plugin.zones = new Set(['informational.zone'])
     plugin.lookup = async () => ['127.0.0.2']
-    const { rc: code } = await callHook(plugin, 'onConnect', connection)
+    const { rc: code } = await callConnect(plugin, connection, 'onConnect')
     assert.strictEqual(code, undefined)
   })
 })
