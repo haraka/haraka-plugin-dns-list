@@ -1,9 +1,14 @@
 // dns-lists plugin
 
-const dnsPromises = require('node:dns').promises
-const dns = new dnsPromises.Resolver({ timeout: 25000, tries: 1 })
-const net = require('node:net')
-const net_utils = require('haraka-net-utils')
+import { Resolver, NOTFOUND, TIMEOUT } from 'node:dns/promises'
+import { createRequire } from 'node:module'
+import net from 'node:net'
+
+import * as net_utils from '@haraka/net-utils'
+
+// redis is optional: Haraka provides it, and stats loads it on demand
+const require = createRequire(import.meta.url)
+const dns = new Resolver({ timeout: 25000, tries: 1 })
 
 // ::ffff:1.2.3.4 -> 1.2.3.4 ; pass-through otherwise. Node reports such
 // addresses as IPv6, which makes DNSBL queries reverse-nibble them.
@@ -15,7 +20,7 @@ function normalizeIP(ip) {
 
 let redis_client
 
-exports.register = function () {
+export function register() {
   this.load_config()
 
   if (this.cfg.main.periodic_checks) {
@@ -38,7 +43,7 @@ exports.register = function () {
   }
 }
 
-exports.load_config = function () {
+export function load_config() {
   this.cfg = this.config.get(
     'dns-list.ini',
     {
@@ -73,9 +78,7 @@ exports.load_config = function () {
     this.cfg[z].type = 'allow'
   }
 
-  // active zones
   if (this.cfg.main.periodic_checks < 5) {
-    // all configured are enabled
     this.zones = this.cfg.main.zones
   } else {
     this.zones = new Set() // populated by check_zones()
@@ -88,7 +91,11 @@ exports.load_config = function () {
   this.rate_limited = new Set()
 }
 
-exports.should_skip = function (connection) {
+/**
+ * @param {any} connection
+ * @returns {boolean} the connection is private, or no zone is active
+ */
+export function should_skip(connection) {
   if (!connection) return true
 
   if (connection.remote.is_private) {
@@ -107,7 +114,7 @@ exports.should_skip = function (connection) {
   return false
 }
 
-exports.eachActiveDnsList = async function (connection, zone, nextOnce) {
+export async function eachActiveDnsList(connection, zone, nextOnce) {
   const ip = normalizeIP(connection.remote.ip)
 
   if (net.isIPv6(ip) && this.cfg[zone]?.ipv6 === false) {
@@ -130,7 +137,7 @@ exports.eachActiveDnsList = async function (connection, zone, nextOnce) {
   this.handleBlockMatch(connection, zone, nextOnce)
 }
 
-exports.handleNoLookupResult = function (connection, zone) {
+export function handleNoLookupResult(connection, zone) {
   if (this.rate_limited.has(zone)) {
     connection.results.add(this, { skip: `rate_limited:${zone}` })
     return
@@ -139,13 +146,13 @@ exports.handleNoLookupResult = function (connection, zone) {
     connection.results.add(this, { pass: zone })
 }
 
-exports.handleAllowMatch = function (connection, zone, nextOnce) {
+export function handleAllowMatch(connection, zone, nextOnce) {
   connection.notes.dnswl = true
   connection.results.add(this, { pass: zone })
   nextOnce(OK, [zone])
 }
 
-exports.handleKarmaMatch = function (connection, zone, ips, nextOnce) {
+export function handleKarmaMatch(connection, zone, ips, nextOnce) {
   if (ips.includes('127.0.0.1')) {
     connection.results.add(this, { pass: zone })
     return
@@ -158,29 +165,27 @@ exports.handleKarmaMatch = function (connection, zone, ips, nextOnce) {
   connection.results.add(this, { msg: zone })
 }
 
-exports.handleBlockMatch = function (connection, zone, nextOnce) {
+export function handleBlockMatch(connection, zone, nextOnce) {
   connection.results.add(this, { fail: zone })
   this.maybeRejectFirst(zone, nextOnce)
 }
 
 // When search=first and the zone is configured to reject, signal nextOnce
 // to short-circuit the remaining lookups with a DENY.
-exports.maybeRejectFirst = function (zone, nextOnce) {
+export function maybeRejectFirst(zone, nextOnce) {
   if (this.getListReject(zone) && this.cfg.main.search === 'first') {
     nextOnce(DENY, [zone])
   }
 }
 
-exports.onConnect = function (next, connection) {
-  const plugin = this
+export function onConnect(next, connection) {
   if (this.should_skip(connection)) return next()
 
   let calledNext = false
-  function nextOnce(code, zones) {
-    // console.log(`nextOnce: ${code} : ${zones}`)
+  const nextOnce = (code, zones) => {
     if (calledNext) return
     calledNext = true
-    connection.results.add(plugin, { emit: true })
+    connection.results.add(this, { emit: true })
     if (code === undefined || zones === undefined) return next()
     next(
       code,
@@ -204,10 +209,12 @@ exports.onConnect = function (next, connection) {
   })
 }
 
-exports.check_dnswl = (next, connection) =>
-  connection.notes.dnswl ? next(OK) : next()
+export function check_dnswl(next, connection) {
+  if (connection.notes.dnswl) return next(OK)
+  next()
+}
 
-exports.check_backscatterer = async function (next, connection, params) {
+export async function check_backscatterer(next, connection, params) {
   if (!this.cfg['ips.backscatterer.org'].enable) return next()
 
   const user = params[0]?.user ? params[0].user.toLowerCase() : null
@@ -231,7 +238,12 @@ exports.check_backscatterer = async function (next, connection, params) {
   next()
 }
 
-exports.ipQuery = function (ip, zone) {
+/**
+ * @param {string} ip IPv4 or IPv6 address
+ * @param {string} zone DNS list zone
+ * @returns {string} the fully qualified DNS list query name
+ */
+export function ipQuery(ip, zone) {
   ip = normalizeIP(ip)
 
   // ::FFFF:7F00:2 -> 2.0.0.0.0.0.f.7.f.f.f.f.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.$zone.
@@ -244,7 +256,12 @@ exports.ipQuery = function (ip, zone) {
   throw new Error(`invalid IP: ${ip}`)
 }
 
-exports.lookup = async function (ip, zone) {
+/**
+ * @param {string} ip
+ * @param {string} zone
+ * @returns {Promise<string[] | undefined>} the A records of a listed IP
+ */
+export async function lookup(ip, zone) {
   if (!ip || !zone) throw new Error(`lookup: invalid request`)
 
   let start
@@ -265,9 +282,9 @@ exports.lookup = async function (ip, zone) {
   } catch (err) {
     this.stats_incr_zone(err, zone, start)
 
-    if (err.code === dnsPromises.NOTFOUND) return // unlisted, not an error
+    if (err.code === NOTFOUND) return // unlisted, not an error
 
-    if (err.code === dnsPromises.TIMEOUT) {
+    if (err.code === TIMEOUT) {
       this.disable_zone(zone, err.code)
       return
     }
@@ -276,8 +293,12 @@ exports.lookup = async function (ip, zone) {
   }
 }
 
-exports.hasSpecialResults = function (zone, a) {
-  // Check for a result outside 127/8
+/**
+ * @param {string} zone
+ * @param {string[] | undefined} a A records returned by the zone
+ * @returns {boolean} the zone answered with an error code and is now disabled
+ */
+export function hasSpecialResults(zone, a) {
   // This should *never* happen on a proper DNS list
   if (
     a &&
@@ -311,7 +332,7 @@ exports.hasSpecialResults = function (zone, a) {
   return false
 }
 
-exports.stats_incr_zone = function (err, zone, start) {
+export function stats_incr_zone(err, zone, start) {
   if (!this.cfg.stats.enable) return
 
   const rkey = `dns-list-stat:${zone}`
@@ -327,7 +348,7 @@ exports.stats_incr_zone = function (err, zone, start) {
   })
 }
 
-exports.init_redis = function () {
+export function init_redis() {
   if (redis_client) return
 
   const redis = require('redis')
@@ -348,17 +369,25 @@ exports.init_redis = function () {
   })
 }
 
-exports.getListType = function (zone) {
+/**
+ * @param {string} zone
+ * @returns {string} block, allow, or karma
+ */
+export function getListType(zone) {
   if (this.cfg[zone] === undefined) return 'block'
   return this.cfg[zone]?.type || 'block'
 }
 
-exports.getListReject = function (zone) {
-  if (this.cfg[zone]?.reject === undefined) return true // default: true
+/**
+ * @param {string} zone
+ * @returns {boolean} a listing on the zone rejects the connection
+ */
+export function getListReject(zone) {
+  if (this.cfg[zone]?.reject === undefined) return true
   return this.cfg[zone].reject
 }
 
-exports.checkZonePositive = async function (zone, ip) {
+export async function checkZonePositive(zone, ip) {
   // RFC 5782 § 5
   // IPv4-based DNSxLs MUST contain an entry for 127.0.0.2 for testing purposes.
 
@@ -374,7 +403,7 @@ exports.checkZonePositive = async function (zone, ip) {
   return false
 }
 
-exports.checkZoneNegative = async function (zone, ip) {
+export async function checkZoneNegative(zone, ip) {
   // RFC 5782 § 5
   // IPv4-based DNSxLs MUST NOT contain an entry for 127.0.0.1.
 
@@ -387,9 +416,9 @@ exports.checkZoneNegative = async function (zone, ip) {
     if (a) this.disable_zone(zone, a) // listing 127.0.0.1 is invalid per RFC
   } catch (err) {
     switch (err.code) {
-      case dnsPromises.NOTFOUND: // IP not listed
+      case NOTFOUND:
         return true
-      case dnsPromises.TIMEOUT: // list timed out
+      case TIMEOUT:
         this.disable_zone(zone, err.code)
         return false
     }
@@ -398,11 +427,15 @@ exports.checkZoneNegative = async function (zone, ip) {
   return false
 }
 
-exports.check_zone = async function (zone) {
+/**
+ * @param {string} zone
+ * @returns {Promise<boolean>} the zone answers per RFC 5782 and is now enabled
+ */
+export async function check_zone(zone) {
   if (!(await this.checkZonePositive(zone, '127.0.0.2'))) return false
   if (!(await this.checkZoneNegative(zone, '127.0.0.1'))) return false
 
-  this.enable_zone(zone) // both tests passed
+  this.enable_zone(zone)
 
   if (this.cfg[zone]?.ipv6 === true) {
     await this.checkZonePositive(zone, '::FFFF:7F00:2')
@@ -412,7 +445,11 @@ exports.check_zone = async function (zone) {
   return true
 }
 
-exports.check_zones = async function (interval) {
+/**
+ * @param {number | string} [interval] minutes between re-tests, minimum 5
+ * @returns {Promise<void>}
+ */
+export async function check_zones(interval) {
   if (interval) interval = parseInt(interval)
 
   const promises = []
@@ -426,7 +463,6 @@ exports.check_zones = async function (interval) {
     console.error(err)
   }
 
-  // Set a timer to re-test
   if (interval && interval >= 5 && !this._interval) {
     this.loginfo(`will re-test list zones every ${interval} minutes`)
     this._interval = setInterval(
@@ -440,12 +476,15 @@ exports.check_zones = async function (interval) {
   }
 }
 
-exports.shutdown = function () {
+export function shutdown() {
   clearInterval(this._interval)
   if (redis_client) redis_client.quit()
 }
 
-exports.enable_zone = function (zone) {
+/**
+ * @param {string} zone
+ */
+export function enable_zone(zone) {
   if (!zone) return false
   const type = this.getListType(zone)
 
@@ -455,7 +494,12 @@ exports.enable_zone = function (zone) {
   }
 }
 
-exports.disable_zone = function (zone, result) {
+/**
+ * @param {string} [zone]
+ * @param {unknown} [result] logged as the reason
+ * @returns {boolean} the zone was active and is now disabled
+ */
+export function disable_zone(zone, result) {
   if (!zone) return false
   const type = this.getListType(zone)
 

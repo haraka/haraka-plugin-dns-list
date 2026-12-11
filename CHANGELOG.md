@@ -4,8 +4,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+### [2.0.0] - 2026-12-11
+
+- change: convert to ESM, require Node 24+
+- change: exports map; no deep imports
+- feat: .d.ts generated from JSDoc
+- dep: use the @haraka/* libraries
 - fix(redis_host): support `[ipv6]:port` via net_utils.endpoint
 - test: refactored against test-fixtures 1.7.0
+- test: use callConnect and assertResult
 
 ### [1.3.0] - 2026-05-24
 
@@ -76,3 +83,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 [1.2.3]: https://github.com/haraka/haraka-plugin-dns-list/releases/tag/v1.2.3
 [1.2.4]: https://github.com/haraka/haraka-plugin-dns-list/releases/tag/v1.2.4
 [1.3.0]: https://github.com/haraka/haraka-plugin-dns-list/releases/tag/v1.3.0
+[2.0.0]: https://github.com/haraka/haraka-plugin-dns-list/releases/tag/v2.0.0
